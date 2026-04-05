@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import random
 
+import numpy as np
 import torch
 from torch.optim import AdamW
 from torch.utils.data import DataLoader
@@ -14,6 +16,18 @@ from tiny_llm.config import TinyLLMConfig
 from tiny_llm.data import NumpyShardDataset
 from tiny_llm.model import TinyLLM
 from tiny_llm.tokenizer import TinyTokenizer
+
+
+def set_seed(seed: int) -> None:
+    """Set random seeds for reproducibility."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    # Make cudnn deterministic (slower but reproducible)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 
 def get_device() -> torch.device:
@@ -35,11 +49,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max_steps", type=int, default=50_000)
     parser.add_argument("--log_every", type=int, default=100)
     parser.add_argument("--save_every", type=int, default=5000)
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    set_seed(args.seed)
     os.makedirs(args.out_dir, exist_ok=True)
 
     device = get_device()
