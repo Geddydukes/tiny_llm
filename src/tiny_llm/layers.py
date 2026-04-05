@@ -40,7 +40,9 @@ class MultiHeadSelfAttention(nn.Module):
         attn_mask: torch.Tensor | None = None,
         rope_cos: torch.Tensor | None = None,
         rope_sin: torch.Tensor | None = None,
-    ) -> torch.Tensor:
+        past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
+        use_cache: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
         b, s, _ = x.shape
         qkv = self.qkv(x)
         q, k, v = qkv.chunk(3, dim=-1)
@@ -52,6 +54,12 @@ class MultiHeadSelfAttention(nn.Module):
         if rope_cos is not None and rope_sin is not None:
             q = apply_rope(q, rope_cos, rope_sin)
             k = apply_rope(k, rope_cos, rope_sin)
+
+        # Use cached keys/values if provided
+        if past_kv is not None:
+            past_k, past_v = past_kv
+            k = torch.cat([past_k, k], dim=1)
+            v = torch.cat([past_v, v], dim=1)
 
         q = q.transpose(1, 2)
         k = k.transpose(1, 2)
@@ -65,7 +73,12 @@ class MultiHeadSelfAttention(nn.Module):
 
         out = att @ v
         out = out.transpose(1, 2).contiguous().view(b, s, self.d_model)
-        return self.out(out)
+        out = self.out(out)
+        
+        if use_cache:
+            # Return output and cached k/v (before transpose, after concat)
+            return out, (k.transpose(1, 2), v.transpose(1, 2))
+        return out
 
 
 class SwiGLU(nn.Module):
@@ -96,11 +109,26 @@ class TransformerBlock(nn.Module):
         attn_mask: torch.Tensor | None = None,
         rope_cos: torch.Tensor | None = None,
         rope_sin: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        h1 = self.norm1(x)
-        h2 = self.norm2(x)
-
-        attn_out = self.attn(h1, attn_mask, rope_cos, rope_sin)
-        mlp_out = self.mlp(h2)
-
-        return x + self.dropout(attn_out) + self.dropout(mlp_out)
+        past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
+        use_cache: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]:
+        # Standard pre-norm: normalize, then add residual
+        # Attention block
+        h = self.norm1(x)
+        attn_result = self.attn(h, attn_mask, rope_cos, rope_sin, past_kv, use_cache)
+        
+        if use_cache:
+            attn_out, new_kv = attn_result
+        else:
+            attn_out = attn_result
+            
+        x = x + self.dropout(attn_out)
+        
+        # MLP block
+        h = self.norm2(x)
+        mlp_out = self.mlp(h)
+        x = x + self.dropout(mlp_out)
+        
+        if use_cache:
+            return x, new_kv
+        return x

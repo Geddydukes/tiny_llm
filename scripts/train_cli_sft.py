@@ -3,7 +3,9 @@
 import argparse
 import math
 import os
+import random
 
+import numpy as np
 import torch
 from torch.optim import AdamW
 from torch.utils.data import DataLoader
@@ -12,6 +14,18 @@ from tiny_llm.config import TinyLLMConfig
 from tiny_llm.data import InstructionCommandDataset, cli_sft_collate_fn
 from tiny_llm.model import TinyLLM
 from tiny_llm.tokenizer import TinyTokenizer
+
+
+def set_seed(seed: int) -> None:
+    """Set random seeds for reproducibility."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    # Make cudnn deterministic (slower but reproducible)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 
 def get_device() -> torch.device:
@@ -46,8 +60,10 @@ def main():
         default=None,
         help="Optional: start from a pretrained checkpoint",
     )
+    p.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     args = p.parse_args()
 
+    set_seed(args.seed)
     os.makedirs(args.out_dir, exist_ok=True)
     device = get_device()
     print("Using device:", device)
